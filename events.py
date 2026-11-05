@@ -5,8 +5,10 @@ SCHEMA_VERSION = 1
 
 class Event(BaseModel):
     schema_version: int = SCHEMA_VERSION
-    temps_sim: int                                  # pas de simulation
-    ts_reel: float = Field(default_factory=time.time)  # heure de traitement
+    temps_sim: int
+    run_id: int = 0
+    config: str = ""
+    ts_reel: float = Field(default_factory=time.time)
 
 class Retrait(Event):
     agent: str
@@ -25,3 +27,10 @@ class Communique(Event):
 class EtatCaisse(Event):
     reserves: float
     retraits_cumules: float
+
+class DecisionLLM(Event):
+    agent: str
+    croyance_chute: float
+    anticipation_autres: float
+    action: str
+    justification: str

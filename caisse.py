@@ -1,5 +1,5 @@
 class Caisse:
-    def __init__(self, depots_total=1_000_000, taux_reserve=0.10):
+    def __init__(self, depots_total=1_000_000, taux_reserve=0.25):
         self.depots = depots_total
         self.reserves = depots_total * taux_reserve
         self.retraits_cumules = 0.0

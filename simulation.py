@@ -1,48 +1,95 @@
-import json, random
+import random
+import time
 from confluent_kafka import Producer
 from caisse import Caisse
 from events import Retrait, EtatCaisse
 
-random.seed(42)
+N_AGENTS = 20
+DEPOT = 10_000
+TAUX_RESERVE = 0.25
+T_MAX = 15
+T_RUMEUR = 3
+P_RUMEUR = 0.15
+N_RUNS = 5
+AGENCES = ["bourg", "marche", "zone_artisanale"]
+
 p = Producer({"bootstrap.servers": "localhost:9092"})
+
 
 def publier(topic, evt):
     p.produce(topic, evt.model_dump_json().encode())
 
-class DeposantRegles:
-    def __init__(self, nom, agence, depot):
-        self.nom, self.agence, self.depot = nom, agence, depot
-        self.seuil = random.uniform(0.03, 0.40)  # sensibilité à la panique
 
-    def decider(self, taux_panique, rumeur):
+class DeposantRegles:
+    def __init__(self, idx, agence, rng):
+        self.idx, self.agence = idx, agence
+        self.nom = f"d{idx}"
+        self.depot = DEPOT
+        self.rumeur = False
+        self.seuil = rng.uniform(0.10, 0.40)
+
+    def decider(self, t, taux_panique):
         if self.depot <= 0:
             return 0
-        if rumeur or taux_panique > self.seuil:
-            return self.depot
-        return 0
+        return self.depot if (self.rumeur or taux_panique > self.seuil) else 0
 
-caisse = Caisse()
-agences = ["bourg", "marche", "zone_artisanale"]
-agents = [DeposantRegles(f"d{i}", random.choice(agences), 10_000) for i in range(100)]
 
-taux_panique = 0.0
-for t in range(30):
-    rumeur = (t == 5)  # choc initial : une rumeur à t=5
-    nb_retraits = 0
-    for a in random.sample(agents, len(agents)):
-        # à la rumeur, seuls 5 % des agents réagissent
-        r = rumeur and random.random() < 0.05
-        montant = a.decider(taux_panique, r)
-        if montant and not caisse.effondree:
-            verse = caisse.retirer(montant)
-            a.depot -= verse
-            nb_retraits += 1
-            publier("retraits", Retrait(temps_sim=t, agent=a.nom, agence=a.agence, montant=verse))
-    taux_panique = nb_retraits / len(agents)
-    publier("etat_caisse", EtatCaisse(temps_sim=t, reserves=caisse.reserves,
-                                      retraits_cumules=caisse.retraits_cumules))
-    print(f"t={t:2d} retraits={nb_retraits:3d} reserves={caisse.reserves:10.0f}")
-    if caisse.effondree:
-        print("Caisse effondrée"); break
+def executer(config, fabrique, n_runs=N_RUNS):
+    bilan = []
+    for run in range(n_runs):
+        debut = time.time()
+        rng_ag = random.Random(100 + run)
+        rng_seuils = random.Random(1000 + run)
+        rng_ordre = random.Random(2000 + run)
+        rng_rum = random.Random(3000 + run)
 
-p.flush()
+        caisse = Caisse(depots_total=N_AGENTS * DEPOT, taux_reserve=TAUX_RESERVE)
+        agents = []
+        for i in range(N_AGENTS):
+            a = fabrique(i, rng_ag.choice(AGENCES), rng_seuils)
+            a.run, a.config = run, config
+            agents.append(a)
+        entendent = {i for i in range(N_AGENTS) if rng_rum.random() < P_RUMEUR}
+
+        taux_panique = 0.0
+        t_eff = None
+        for t in range(T_MAX):
+            if t == T_RUMEUR:
+                for a in agents:
+                    a.rumeur = a.idx in entendent
+            nb_retraits = 0
+            ordre = agents[:]
+            rng_ordre.shuffle(ordre)
+            for a in ordre:
+                if caisse.effondree:
+                    break
+                montant = a.decider(t, taux_panique)
+                if montant:
+                    verse = caisse.retirer(montant)
+                    a.depot -= verse
+                    nb_retraits += 1
+                    publier("retraits", Retrait(temps_sim=t, run_id=run, config=config,
+                                                agent=a.nom, agence=a.agence, montant=verse))
+            taux_panique = nb_retraits / N_AGENTS
+            publier("etat_caisse", EtatCaisse(temps_sim=t, run_id=run, config=config,
+                                              reserves=caisse.reserves,
+                                              retraits_cumules=caisse.retraits_cumules))
+            if caisse.effondree:
+                t_eff = t
+                break
+
+        incidents = sum(getattr(a, "incidents", 0) for a in agents)
+        duree = time.time() - debut
+        etat = f"effondrement a t={t_eff}" if t_eff is not None else "tient"
+        print(f"[{config}] run {run}: {etat} | retraits cumules={caisse.retraits_cumules:.0f} "
+              f"| incidents={incidents} | {duree:.0f}s")
+        bilan.append(t_eff)
+
+    p.flush()
+    nb = sum(1 for x in bilan if x is not None)
+    print(f"[{config}] BILAN : {nb}/{n_runs} runs avec effondrement")
+    return bilan
+
+
+if __name__ == "__main__":
+    executer("regles", lambda i, ag, rng: DeposantRegles(i, ag, rng))
