@@ -34,3 +34,15 @@ class DecisionLLM(Event):
     anticipation_autres: float
     action: str
     justification: str
+
+class Message(Event):
+    emetteur: str
+    destinataire: str
+    texte: str
+    parle_de_la_caisse: bool
+
+
+class Article(Event):
+    source: str
+    texte: str
+    biais: str

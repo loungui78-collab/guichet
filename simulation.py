@@ -34,7 +34,7 @@ class DeposantRegles:
         return self.depot if (self.rumeur or taux_panique > self.seuil) else 0
 
 
-def executer(config, fabrique, n_runs=N_RUNS):
+def executer(config, fabrique, n_runs=N_RUNS, hook=None):
     bilan = []
     for run in range(n_runs):
         debut = time.time()
@@ -57,6 +57,8 @@ def executer(config, fabrique, n_runs=N_RUNS):
             if t == T_RUMEUR:
                 for a in agents:
                     a.rumeur = a.idx in entendent
+            if hook:
+                hook(t, agents, run, config)
             nb_retraits = 0
             ordre = agents[:]
             rng_ordre.shuffle(ordre)
