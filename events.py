@@ -46,3 +46,9 @@ class Article(Event):
     source: str
     texte: str
     biais: str
+
+class Consultation(Event):
+    agent: str
+    requete: str
+    passages: list[str]
+    scores: list[float]

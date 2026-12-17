@@ -31,6 +31,8 @@ class Citoyen:
 	var conv_caisse := false
 	var propos := ""
 	var decision = null
+	var ag := "marche"
+	var file_t := 0.0
 
 
 var ws := WebSocketPeer.new()
@@ -129,6 +131,12 @@ func bouger(delta):
 		c.conv_t -= delta
 		var v := 80.0
 		var libre := true
+		if c.etat == "file" and c.pos.distance_to(c.cible) < 4.0:
+			c.file_t -= delta
+			if c.file_t <= 0.0:
+				queues[c.ag].erase(c.idx)
+				c.etat = "flane"
+				c.pause = 0.0
 		if c.etat == "flane":
 			v = 120.0 if c.va_parler else 36.0
 			if c.pause > 0.0:
@@ -221,9 +229,12 @@ func retrait(e):
 	var j: int = queues[ag].size()
 	queues[ag].append(i)
 	var c = gens[i]
+	reserves = maxf(0.0, reserves - float(e.get("montant", 0.0)))
 	var x: float = AG_X[ag]
 	c.etat = "file"
 	c.a_retire = true
+	c.ag = ag
+	c.file_t = 5.0
 	c.va_parler = false
 	c.cible = Vector2(x + (-16.0 if j % 2 == 0 else 16.0), 428.0 + (j / 2) * 20.0)
 	pieces.append({"p": 0.0, "a": Vector2(576, 205), "b": c.cible + Vector2(0, -30)})

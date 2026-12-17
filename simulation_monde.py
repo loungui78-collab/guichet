@@ -2,8 +2,9 @@ import json
 import random
 import sys
 import ollama
-from events import DecisionLLM, Message, Article
+from events import DecisionLLM, Message, Article, Consultation
 from memoire import Memoire
+from rag import Retriever
 from simulation import publier, executer, DEPOT
 
 MODELE = "llama3.2:3b"
@@ -11,7 +12,10 @@ SCENARIO = sys.argv[1] if len(sys.argv) > 1 else "alarmiste"
 CONFIG = f"monde_{SCENARIO}"
 N_RUNS_MONDE = 3
 P_CONV = 0.35
+K_DOCS = 2          # nombre de passages du corpus donnés à l'agent avant chaque décision
 MEM = Memoire()
+RETRIEVER = None    # créé au premier usage (pas d'effet de bord à l'import)
+_alerte_rag = False
 
 PRENOMS = ["Fatima", "Youssef", "Khadija", "Omar", "Aïcha", "Hassan", "Samira", "Mehdi",
            "Nadia", "Karim", "Laila", "Rachid", "Salma", "Amine", "Houda", "Saïd",
@@ -61,6 +65,27 @@ def souvenirs(config, run, agent, k=5):
     return [l[0] for l in reversed(lignes)]
 
 
+def chercher_docs(requete, k=K_DOCS):
+    global RETRIEVER
+    if RETRIEVER is None:
+        RETRIEVER = Retriever()
+    return RETRIEVER.chercher(requete, k)
+
+
+def formater_docs(docs):
+    if not docs:
+        return ""
+    lignes = [f"- [{p['source']}, {p['fiabilite']}] {p['texte']}" for _, p in docs]
+    return "\n\nDocuments que tu peux consulter (leur fiabilité varie) :\n" + "\n".join(lignes)
+
+
+def avertir_rag(erreur):
+    global _alerte_rag
+    if not _alerte_rag:
+        _alerte_rag = True
+        print(f"[RAG] indisponible, les agents décident sans documents : {erreur}")
+
+
 class DeposantMonde:
     def __init__(self, idx, agence):
         self.idx, self.agence = idx, agence
@@ -74,6 +99,7 @@ class DeposantMonde:
         self.info = False
         self.voisins = []
         self.incidents = 0
+        self.incidents_rag = 0
 
     def noter(self, t, type_, texte):
         MEM.ajouter(self.config, self.run, self.nom, t, type_, texte)
@@ -113,18 +139,33 @@ class DeposantMonde:
             self.incidents += 1
             return None
 
+    def consulter(self, t, obs):
+        """RAG : retrouve dans le corpus les passages les plus proches de la situation de l'agent."""
+        requete = f"{PROFIL_COURT[self.k]} : {obs}"
+        try:
+            docs = chercher_docs(requete, K_DOCS)
+        except Exception as erreur:
+            self.incidents_rag += 1
+            avertir_rag(erreur)
+            return []
+        publier("consultations", Consultation(
+            temps_sim=t, run_id=self.run, config=self.config, agent=self.nom, requete=requete,
+            passages=[p["id"] for _, p in docs], scores=[round(s, 4) for s, _ in docs]))
+        return docs
+
     def decider(self, t, taux_panique):
         if self.depot <= 0:
             return 0
-        if not (self.info or self.rumeur or taux_panique > 0):
-            return 0
-        self.info = True
         obs = f"Jour {t}. "
         if self.rumeur and not self.rumeur_notee:
             obs += "On t'a murmuré que la Caisse a prêté une grosse somme à un client en difficulté. "
             self.rumeur_notee = True
-        obs += f"Hier, {round(taux_panique * 100)} % des déposants ont retiré leur argent."
+        if taux_panique > 0:
+            obs += f"Hier, {round(taux_panique * 100)} % des déposants ont retiré leur argent."
+        else:
+            obs += "Hier, personne n'a retiré son argent."
         self.noter(t, "observation", obs)
+        docs = self.consulter(t, obs)
         system = (
             f"Tu es {self.prenom}, {self.profil}. Tu as ton épargne déposée à la Caisse. "
             "Si la Caisse s'effondre, ceux qui n'ont pas retiré leur argent à temps le perdent ; "
@@ -134,6 +175,7 @@ class DeposantMonde:
             "Tu te fais ton avis à partir de ce que tu entends (voisins, journal, radio, réseaux sociaux) "
             "et de ce que tu observes. Ces sources ne sont pas toujours fiables ni objectives : "
             "certaines exagèrent, d'autres minimisent, et tu leur fais plus ou moins confiance selon ton caractère. "
+            "Si des documents te sont fournis, tu peux t'en servir, mais ils n'ont pas tous la même fiabilité. "
             "Décide de ce qui protège le mieux ton épargne. "
             "Réponds uniquement en JSON, avec les clés dans cet ordre : "
             '{"croyance_chute": nombre entre 0 et 1, '
@@ -144,7 +186,7 @@ class DeposantMonde:
                 model=MODELE, format="json",
                 options={"temperature": 0.8, "num_predict": 150},
                 messages=[{"role": "system", "content": system},
-                          {"role": "user", "content": "\n".join(souvenirs(self.config, self.run, self.nom, 6))}])
+                          {"role": "user", "content": "\n".join(souvenirs(self.config, self.run, self.nom, 6)) + formater_docs(docs)}])
             d = json.loads(rep["message"]["content"])
             if d["action"] not in ("retirer", "garder"):
                 raise ValueError("action invalide")
