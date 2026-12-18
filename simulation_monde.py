@@ -241,3 +241,12 @@ def hook(t, agents, run, config):
 if __name__ == "__main__":
     MEM.effacer(CONFIG)
     executer(CONFIG, lambda i, ag, rng: DeposantMonde(i, ag), n_runs=N_RUNS_MONDE, hook=hook)
+
+if __name__ == "__main__":
+    MEM.effacer(CONFIG)
+    executer(CONFIG, lambda i, ag, rng: DeposantMonde(i, ag), n_runs=N_RUNS_MONDE, hook=hook)
+    try:
+        import dashboard
+        dashboard.generer(SCENARIO)
+    except Exception as exc:
+        print("[dashboard] page non générée :", exc)

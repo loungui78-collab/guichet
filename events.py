@@ -52,3 +52,10 @@ class Consultation(Event):
     requete: str
     passages: list[str]
     scores: list[float]
+
+class BilanRun(Event):
+    effondrement: bool
+    incidents: int
+    incidents_rag: int
+    duree: float
+    retraits_cumules: float

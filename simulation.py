@@ -2,7 +2,7 @@ import random
 import time
 from confluent_kafka import Producer
 from caisse import Caisse
-from events import Retrait, EtatCaisse
+from events import Retrait, EtatCaisse, BilanRun
 
 N_AGENTS = 20
 DEPOT = 10_000
@@ -81,10 +81,16 @@ def executer(config, fabrique, n_runs=N_RUNS, hook=None):
                 break
 
         incidents = sum(getattr(a, "incidents", 0) for a in agents)
+        incidents_rag = sum(getattr(a, "incidents_rag", 0) for a in agents)
         duree = time.time() - debut
         etat = f"effondrement a t={t_eff}" if t_eff is not None else "tient"
         print(f"[{config}] run {run}: {etat} | retraits cumules={caisse.retraits_cumules:.0f} "
               f"| incidents={incidents} | {duree:.0f}s")
+        publier("bilans", BilanRun(temps_sim=t_eff if t_eff is not None else T_MAX - 1,
+                                   run_id=run, config=config,
+                                   effondrement=t_eff is not None,
+                                   incidents=incidents, incidents_rag=incidents_rag,
+                                   duree=duree, retraits_cumules=caisse.retraits_cumules))
         bilan.append(t_eff)
 
     p.flush()

@@ -1,8 +1,11 @@
-﻿import os
+import os
 import psycopg
 
-DSN = (f"host=localhost port=5432 dbname=guichet user=postgres "
-       f"password={os.environ['PG_PASSWORD']}")
+# Même base PostgreSQL (avec pgvector) que le RAG : docker compose up -d la démarre sur le port 5433.
+DSN = os.environ.get(
+    "GUICHET_DSN",
+    "host=localhost port=5433 dbname=guichet user=postgres password=guichet "
+    "sslmode=disable gssencmode=disable")
 
 
 class Memoire:
